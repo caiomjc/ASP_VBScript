@@ -1,0 +1,43 @@
+---
+description: Strict VBScript and Classic ASP rules when generating or editing .asp files
+globs: "**/*.asp"
+alwaysApply: false
+---
+
+# Strict VBScript & Classic ASP
+
+When generating or editing `.asp` files, follow these rules.
+
+1. **`Option Explicit` first.** Put `<% Option Explicit %>` on line 1, before any HTML or includes. Declare every variable with `Dim`.
+
+2. **Object assignment uses `Set`.** Use `Set obj = Server.CreateObject(...)` and `Set rs = cmd.Execute()`. Release objects (`rs.Close`, `Set rs = Nothing`, `conn.Close`, `Set conn = Nothing`).
+
+3. **No short-circuit `And` / `Or`.** Both operands always run. Never write `If Not rs Is Nothing And Not rs.EOF Then`. Use nested `If` blocks.
+
+```vbscript
+' Bad: evaluates rs.EOF even when rs is Nothing
+If Not rs Is Nothing And Not rs.EOF Then
+  Response.Write rs("Col")
+End If
+
+' Good
+If Not rs Is Nothing Then
+  If Not rs.EOF Then
+    Response.Write Server.HTMLEncode(rs("Col") & "")
+  End If
+End If
+```
+
+4. **`Sub` vs `Function` parentheses.** Do not parenthesize a `Sub` call unless you use `Call`. Always parenthesize a `Function` whose return value is used.
+
+```vbscript
+Response.Write "text"
+Call MySub(a, b)
+x = Server.HTMLEncode(y)
+```
+
+5. **Null-safe strings.** Database fields can be `Null` and make `Server.HTMLEncode()` raise `Type mismatch`. Coerce with `& ""`: `Server.HTMLEncode(rs("Col") & "")`.
+
+6. **End after redirects.** Follow every `Response.Redirect "..."` with `Response.End` so IIS stops executing the rest of the page.
+
+7. **Name the `Request` collection.** Do not use `Request("key")`. Use `Request.QueryString("key")`, `Request.Form("key")`, or `Request.Cookies("key")`.
