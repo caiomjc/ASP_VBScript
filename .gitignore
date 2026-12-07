@@ -424,3 +424,21 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# ==========================================
+# Classic ASP + SQL Server Specifics
+# ==========================================
+
+# 1. Local connection and configuration files (prevents leaking local SQL Express credentials)
+*conexao*.asp
+*connection*.asp
+*config*.asp
+
+# 2. Local database files (in case you store .mdf/.ldf files or backups inside the project folder)
+*.mdf
+*.ldf
+*.bak
+
+# 3. Upload test folders (useful if testing File Upload vulnerabilities)
+/uploads/*
+!/uploads/.gitkeep
