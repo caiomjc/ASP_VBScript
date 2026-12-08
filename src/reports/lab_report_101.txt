@@ -1,0 +1,21 @@
+MEDLEGACY DIAGNOSTICS - LABORATORY REPORT
+=========================================
+Report ID:     101
+Patient:       Alice Johnson
+Collection:    CBC (Complete Blood Count)
+Collected:     Per EMR schedule (reference seed data)
+
+RESULTS
+-------
+WBC             6.2 x10^3/uL        (Ref: 4.0-11.0)
+RBC             4.48 x10^6/uL       (Ref: 4.2-5.4)
+Hemoglobin      13.8 g/dL           (Ref: 12.0-16.0)
+Hematocrit      41.2 %              (Ref: 37-47)
+Platelets       245 x10^3/uL        (Ref: 150-400)
+
+INTERPRETATION
+--------------
+Values within expected limits for routine screening.
+Correlate with clinical findings and allergy history on file.
+
+*** TEST DATA - NOT FOR CLINICAL USE ***

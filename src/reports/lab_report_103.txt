@@ -1,0 +1,18 @@
+MEDLEGACY EXECUTIVE HEALTH - SCREENING REPORT
+=============================================
+Report ID:     103
+Patient:       Dr. Claire Bennett
+Program:       Annual Executive Health Screening
+
+SUMMARY
+-------
+Metabolic panel: within normal limits.
+Thyroid function: normal.
+Vitamin D: sufficient.
+
+ADMINISTRATIVE
+--------------
+Account type: Clinic administrator / audit verification.
+Password verification on secure portal uses salted SHA-256 (see setup.sql).
+
+*** TEST DATA - NOT FOR CLINICAL USE ***

@@ -1,0 +1,21 @@
+MEDLEGACY CARDIOLOGY - LABORATORY REPORT
+========================================
+Report ID:     102
+Patient:       Bob Smith
+Collection:    Lipid Panel & Cardiac Markers
+CONFIDENTIAL - CARDIOLOGY FOLLOW-UP
+
+RESULTS
+-------
+Total Cholesterol    198 mg/dL     (Ref: <200 desirable)
+LDL Cholesterol      118 mg/dL     (Ref: <100 optimal)
+HDL Cholesterol       52 mg/dL     (Ref: >40)
+Triglycerides        140 mg/dL     (Ref: <150)
+hs-CRP               1.2 mg/L      (Ref: <3.0)
+
+CLINICAL NOTE
+-------------
+Routine cardiology follow-up. Blood pressure 128/82 at last visit.
+Do not disclose to unauthorized users (IDOR lab target in security exercises).
+
+*** TEST DATA - NOT FOR CLINICAL USE ***
