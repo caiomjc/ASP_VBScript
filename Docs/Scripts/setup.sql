@@ -58,6 +58,7 @@ GO
 --     MD5("Password123!") = "2c103f2c4ed1e59c0b4e2e01821770fa"
 --   * Admin / Secure User uses Salted SHA-256 format: "<salt>:<sha256_hex>" (Secure Flow - SEC-09)
 --     Plaintext password: "Password123!" | Salt: "MedSalt2025"
+--     Hash = HASHBYTES('SHA2_256', 'MedSalt2025' + 'Password123!') as lowercase hex
 
 SET IDENTITY_INSERT dbo.Patients ON;
 
@@ -84,7 +85,7 @@ VALUES
 (
     3,
     'dr.claire@medlegacy.local',
-    'MedSalt2025:8f9b4d3e2a1c7f6e5d4c3b2a190817263544536271809a8b7c6d5e4f3a2b1c0d',
+    'MedSalt2025:cb7556a297282230a8af574b1f1267673a82935ed9f955a98d1336411b00c79f',
     N'Dr. Claire Bennett',
     'Admin',
     N'Clinic Administrator account for system audits and secure SHA-256 verification.',

@@ -1,42 +1,74 @@
 <% Option Explicit %>
+<!--#include file="includes/md5.inc.asp"-->
 <%
-' MedLegacy Patient Portal - Vulnerable baseline shell (US-01)
+' MedLegacy Patient Portal - Vulnerable baseline (US-01 shell + US-02 auth)
 
-Const DB_PROVIDER = "SQLOLEDB"
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
-Const DB_USE_WINDOWS_AUTH = True
-Const DB_UID      = ""
-Const DB_PWD      = ""
+Const DB_USE_WINDOWS_AUTH = False
+Const DB_UID      = "MedLegacyApp"
+Const DB_PWD      = "ChangeMe_LabOnly123!"
 
 Const PORTAL_SELF = "portal_vulnerable.asp"
 
-Function BuildConnectionString()
+Dim lastDbConnectionError
+
+Function BuildConnectionString(providerName, includeCatalog)
   Dim connStr
   If DB_USE_WINDOWS_AUTH Then
-    connStr = "Provider=" & DB_PROVIDER & ";Data Source=" & DB_SERVER & _
-              ";Initial Catalog=" & DB_NAME & ";Integrated Security=SSPI;"
+    connStr = "Provider=" & providerName & ";Data Source=" & DB_SERVER & ";Integrated Security=SSPI;"
   Else
-    connStr = "Provider=" & DB_PROVIDER & ";Data Source=" & DB_SERVER & _
-              ";Initial Catalog=" & DB_NAME & ";User ID=" & DB_UID & _
-              ";Password=" & DB_PWD & ";"
+    connStr = "Provider=" & providerName & ";Data Source=" & DB_SERVER & _
+              ";User ID=" & DB_UID & ";Password=" & DB_PWD & ";"
+  End If
+  If includeCatalog Then
+    connStr = connStr & "Initial Catalog=" & DB_NAME & ";"
   End If
   BuildConnectionString = connStr
 End Function
 
 Function GetDbConnection()
-  Dim conn, connStr
-  Set conn = Server.CreateObject("ADODB.Connection")
-  connStr = BuildConnectionString()
-  On Error Resume Next
-  conn.Open connStr
-  If Err.Number <> 0 Then
-    Set GetDbConnection = Nothing
-    Set conn = Nothing
-  Else
-    Set GetDbConnection = conn
-  End If
-  On Error GoTo 0
+  Dim conn, connStr, providers, i, p, errDesc, rsWho, who
+  providers = Array("MSOLEDBSQL", "MSOLEDBSQL.19", "SQLOLEDB")
+  lastDbConnectionError = ""
+  errDesc = ""
+  For i = 0 To UBound(providers)
+    p = providers(i)
+    Set conn = Server.CreateObject("ADODB.Connection")
+    ' Connect without catalog first so we can report the Windows/SQL identity on failure
+    connStr = BuildConnectionString(p, False)
+    On Error Resume Next
+    conn.Open connStr
+    If Err.Number <> 0 Then
+      errDesc = "Provider " & p & ": " & Err.Description
+      Err.Clear
+      Set conn = Nothing
+    Else
+      who = ""
+      Set rsWho = conn.Execute("SELECT SYSTEM_USER AS who")
+      If Err.Number = 0 Then
+        If Not rsWho Is Nothing Then
+          If Not rsWho.EOF Then
+            who = rsWho("who") & ""
+          End If
+          rsWho.Close
+          Set rsWho = Nothing
+        End If
+      End If
+      Err.Clear
+      conn.DefaultDatabase = DB_NAME
+      If Err.Number = 0 Then
+        Set GetDbConnection = conn
+        Exit Function
+      End If
+      errDesc = "Provider " & p & ": connected as [" & who & "] but cannot open database " & DB_NAME & ". " & Err.Description
+      Err.Clear
+      conn.Close
+      Set conn = Nothing
+    End If
+  Next
+  lastDbConnectionError = errDesc
+  Set GetDbConnection = Nothing
 End Function
 
 Sub CloseDbConnection(conn)
@@ -48,6 +80,91 @@ Sub CloseDbConnection(conn)
   End If
 End Sub
 
+' Pure VBScript MD5 (includes/md5.inc.asp) — no .NET COM required
+Function ComputeMd5Hex(plainText)
+  ComputeMd5Hex = MD5(plainText)
+End Function
+
+Sub HandleLoginVulnerable()
+  Dim email, password, sql, md5Hex, rs, loginOk
+  email = Request.Form("email") & ""
+  password = Request.Form("password") & ""
+  loginEmailValue = email
+  loginOk = False
+
+  If returnUrl = "" Then
+    returnUrl = Request.Form("returnUrl") & ""
+  End If
+  If returnUrl = "" Then
+    returnUrl = Request.QueryString("returnUrl") & ""
+  End If
+
+  ' [VULN: SEC-01] Dynamic SQL — do not parameterize
+  md5Hex = ComputeMd5Hex(password)
+  sql = "SELECT PatientId, Email, PasswordHash, FullName, Role, MedicalNotes, SSNLast4 " & _
+        "FROM dbo.Patients WHERE Email = '" & email & "' AND PasswordHash = '" & md5Hex & "'"
+
+  Set conn = GetDbConnection()
+  If conn Is Nothing Then
+    ' [VULN: SEC-09] Expose technical failure details
+    loginErrDescription = lastDbConnectionError
+    If loginErrDescription = "" Then
+      loginErrDescription = "Database connection failed."
+    End If
+    loginSqlDisplay = sql
+    Exit Sub
+  End If
+
+  On Error Resume Next
+  Set rs = conn.Execute(sql)
+  If Err.Number <> 0 Then
+    ' [VULN: SEC-09]
+    loginErrDescription = Err.Description
+    loginSqlDisplay = sql
+    Err.Clear
+    Call CloseDbConnection(conn)
+    Exit Sub
+  End If
+  Err.Clear
+
+  If Not rs Is Nothing Then
+    If Not rs.EOF Then
+      loginOk = True
+      Session("PatientId") = rs("PatientId")
+      Session("Email") = rs("Email") & ""
+      Session("FullName") = rs("FullName") & ""
+
+      ' [VULN: SEC-08] Role in client cookie — no HttpOnly/Secure flags
+      Response.Cookies("UserRole") = rs("Role") & ""
+
+      On Error Resume Next
+      rs.Close
+      Set rs = Nothing
+      Err.Clear
+      Call CloseDbConnection(conn)
+
+      ' [VULN: SEC-10] Open redirect — no validation
+      If returnUrl <> "" Then
+        Response.Redirect returnUrl
+        ' [VULN: SEC-04] Missing Response.End after redirect (lab intentional)
+      Else
+        Response.Redirect PORTAL_SELF & "?view=dashboard"
+        ' [VULN: SEC-04] Missing Response.End
+      End If
+    Else
+      On Error Resume Next
+      rs.Close
+      Set rs = Nothing
+      Err.Clear
+      Call CloseDbConnection(conn)
+      loginMessage = "Invalid email or password."
+    End If
+  Else
+    Call CloseDbConnection(conn)
+    loginMessage = "Invalid email or password."
+  End If
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -56,6 +173,9 @@ Dim displayEmail
 Dim userRoleDisplay
 Dim adminPanelVisible
 Dim loginMessage
+Dim loginEmailValue
+Dim loginErrDescription
+Dim loginSqlDisplay
 Dim authPanelClass
 Dim dashboardPanelClass
 Dim adminPanelClass
@@ -67,15 +187,37 @@ displayEmail = ""
 userRoleDisplay = ""
 adminPanelVisible = False
 loginMessage = ""
+loginEmailValue = ""
+loginErrDescription = ""
+loginSqlDisplay = ""
 
 If Request.QueryString("action") = "logout" Then
+  Session("PatientId") = ""
+  Session("Email") = ""
+  Session("FullName") = ""
+  Response.Cookies("UserRole") = ""
+  Response.Cookies("UserRole").Expires = DateAdd("d", -1, Now())
   Response.Redirect PORTAL_SELF
   Response.End
 End If
 
 If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
   If Request.Form("form_action") = "login" Then
-    loginMessage = "Login handler implemented in US-02."
+    Call HandleLoginVulnerable()
+  End If
+End If
+
+If Session("PatientId") & "" <> "" Then
+  isLoggedIn = True
+  displayEmail = Session("Email") & ""
+  userRoleDisplay = Request.Cookies("UserRole") & ""
+End If
+
+' [VULN: SEC-08] Trusting client-controlled UserRole cookie for authorization UI
+adminPanelVisible = False
+If Request.Cookies("UserRole") <> "" Then
+  If Request.Cookies("UserRole") = "Admin" Then
+    adminPanelVisible = True
   End If
 End If
 
@@ -90,10 +232,8 @@ If isLoggedIn Then
 End If
 
 adminPanelClass = "card card--admin hidden"
-If isLoggedIn Then
-  If adminPanelVisible Then
-    adminPanelClass = "card card--admin"
-  End If
+If adminPanelVisible Then
+  adminPanelClass = "card card--admin"
 End If
 %>
 <!DOCTYPE html>
@@ -121,6 +261,9 @@ End If
     .btn-primary:hover { background: #0a5858; }
     .text-muted { color: #5c6b7a; font-size: .9rem; }
     .login-error { background: #e8f4f4; padding: .5rem .75rem; border-radius: 4px; margin-bottom: .75rem; }
+    .login-tech-error pre { background: #fff3cd; padding: .5rem; overflow: auto; font-size: .8rem; }
+    .dashboard-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
+    .dashboard-header a { color: #0d6e6e; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -136,12 +279,21 @@ End If
       <% If loginMessage <> "" Then %>
       <div class="login-error"><%= Server.HTMLEncode(loginMessage & "") %></div>
       <% End If %>
+      <% If loginErrDescription <> "" Then %>
+      <div class="login-tech-error">
+        <pre><%= Server.HTMLEncode(loginErrDescription & "") %></pre>
+        <% If loginSqlDisplay <> "" Then %>
+        <pre>SQL: <%= Server.HTMLEncode(loginSqlDisplay & "") %></pre>
+        <% End If %>
+      </div>
+      <% End If %>
+      <p class="text-muted">Lab: MD5 password check. Try Alice or Bob with <code>Password123!</code> (see README).</p>
       <form method="post" action="<%= PORTAL_SELF %>" id="login-form">
         <input type="hidden" name="form_action" value="login" />
         <input type="hidden" name="returnUrl" value="<%= Server.HTMLEncode(returnUrl & "") %>" />
         <div class="form-row">
           <label for="email">Email</label>
-          <input type="email" id="email" name="email" required autocomplete="username" />
+          <input type="email" id="email" name="email" value="<%= Server.HTMLEncode(loginEmailValue & "") %>" required autocomplete="username" />
         </div>
         <div class="form-row">
           <label for="password">Password</label>
@@ -151,12 +303,15 @@ End If
       </form>
     </section>
     <section id="dashboard-panel" class="<%= dashboardPanelClass %>">
-      <h2>Welcome, <%= Server.HTMLEncode(displayEmail & "") %></h2>
+      <div class="dashboard-header">
+        <h2>Welcome, <%= Server.HTMLEncode(displayEmail & "") %></h2>
+        <a href="<%= PORTAL_SELF %>?action=logout">Sign out</a>
+      </div>
       <p class="text-muted">Role: <%= Server.HTMLEncode(userRoleDisplay & "") %></p>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>
-      <p class="text-muted">Reserved for EPIC-01 US-02 role checks.</p>
+      <p class="text-muted">Admin UI visible when <code>UserRole=Admin</code> cookie is set (SEC-08 lab).</p>
     </section>
   </main>
   <footer class="site-footer">

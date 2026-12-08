@@ -314,7 +314,7 @@ No `INSERT`/`UPDATE` in US-02.
 | :--- | :--- | :--- |
 | 1 | `alice.johnson@medlegacy.local` | MD5 `2c103f2c…` |
 | 2 | `bob.smith@medlegacy.local` | MD5 |
-| 3 | `dr.claire@medlegacy.local` | `MedSalt2025:8f9b4d3e2a1c7f6e5d4c3b2a190817263544536271809a8b7c6d5e4f3a2b1c0d` |
+| 3 | `dr.claire@medlegacy.local` | `MedSalt2025:cb7556a297282230a8af574b1f1267673a82935ed9f955a98d1336411b00c79f` |
 
 ---
 

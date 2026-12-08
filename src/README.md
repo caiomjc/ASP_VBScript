@@ -12,20 +12,18 @@ Educational Classic ASP security lab. **Do not deploy to production.**
 ## IIS / IIS Express setup
 
 1. Point the site or virtual directory **physical path** to this `src/` folder.
-2. Add default documents if needed: `portal_vulnerable.asp`, `portal_secure.asp`.
-3. Ensure the app pool identity can reach SQL Server (Windows auth) or set SQL credentials in the `.asp` files.
+2. Default documents are set in `web.config` (`portal_vulnerable.asp`, `portal_secure.asp`).
+3. **SQL auth:** run [`../Docs/Scripts/create-sql-login-lab.sql`](../Docs/Scripts/create-sql-login-lab.sql), then **restart** the Windows service `SQL Server (SQLEXPRESS)` so Mixed Mode takes effect. Portal constants already use `MedLegacyApp` / `ChangeMe_LabOnly123!`.
+4. Install [Microsoft OLE DB Driver for SQL Server](https://learn.microsoft.com/sql/connect/oledb/oledb/installing-oledb-driver-for-sql-server) if needed.
 
 ## Database connection
 
-Edit constants at the top of `portal_vulnerable.asp` / `portal_secure.asp`:
-
-| Constant | Default |
+| Constant | Lab default |
 | :--- | :--- |
 | `DB_SERVER` | `localhost\SQLEXPRESS` |
 | `DB_NAME` | `MedLegacyDB` |
-| `DB_USE_WINDOWS_AUTH` | `True` |
-
-Set `DB_USE_WINDOWS_AUTH = False` and fill `DB_UID` / `DB_PWD` for SQL authentication.
+| `DB_USE_WINDOWS_AUTH` | `False` |
+| `DB_UID` / `DB_PWD` | `MedLegacyApp` / `ChangeMe_LabOnly123!` |
 
 ## Test accounts (from `setup.sql`)
 
@@ -40,4 +38,19 @@ Set `DB_USE_WINDOWS_AUTH = False` and fill `DB_UID` / `DB_PWD` for SQL authentic
 - Vulnerable baseline: `http://localhost:<port>/portal_vulnerable.asp`
 - Remediated secure: `http://localhost:<port>/portal_secure.asp`
 
-US-01 provides layout and DB helpers only; full login behavior is added in US-02.
+## US-02 login testing
+
+| Scenario | Vulnerable portal | Secure portal |
+| :--- | :--- | :--- |
+| Alice + `Password123!` | Success (MD5) | Invalid email or password (MD5 not accepted) |
+| Dr. Claire + `Password123!` | Fails unless SQLi bypass | Success (salted SHA-256) |
+| Set browser cookie `UserRole=Admin` (no login) | Admin panel appears | Admin panel hidden |
+| Login with `returnUrl=https://evil.example` | Redirects to external URL (open redirect) | Redirects to local dashboard only |
+| DB / SQL error on login | Error text + SQL shown | Generic message |
+
+**Open redirect lab:** sign in on the vulnerable portal with  
+`portal_vulnerable.asp?returnUrl=https://example.com` in the query string (hidden field preserves it).
+
+## Session cookies (`web.config`)
+
+`src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.
