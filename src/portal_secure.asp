@@ -700,7 +700,7 @@ If Request.QueryString("action") = "download" Then
   Call HandleLabDownloadSecure()
 End If
 
-' [FIX: SEC-09] Session cookie flags documented in web.config / README
+' [FIX: SEC-09] Session cookie flags documented in web.config / Docs/Guide/setup.md
 If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
   If Request.Form("form_action") = "login" Then
     Call HandleLoginSecure()

@@ -1,44 +1,8 @@
-# MedLegacy Patient Portal (`src/`)
+# Manual testing
 
-Educational Classic ASP security lab. **Do not deploy to production.**
+Sign in with accounts from [setup.md](./setup.md). Use the **vulnerable** and **secure** portals side by side.
 
-## Prerequisites
-
-1. **Windows** with **IIS** and **Classic ASP** enabled  
-   (`Turn Windows features on or off` → IIS → Application Development → ASP).
-2. **SQL Server Express** (e.g. `localhost\SQLEXPRESS`).
-3. Run the database script: [`../Docs/Scripts/setup.sql`](../Docs/Scripts/setup.sql) to create `MedLegacyDB` and seed data.
-
-## IIS / IIS Express setup
-
-1. Point the site or virtual directory **physical path** to this `src/` folder.
-2. Default documents are set in `web.config` (`portal_vulnerable.asp`, `portal_secure.asp`).
-3. **SQL auth:** run [`../Docs/Scripts/create-sql-login-lab.sql`](../Docs/Scripts/create-sql-login-lab.sql), then **restart** the Windows service `SQL Server (SQLEXPRESS)` so Mixed Mode takes effect. Portal constants already use `MedLegacyApp` / `ChangeMe_LabOnly123!`.
-4. Install [Microsoft OLE DB Driver for SQL Server](https://learn.microsoft.com/sql/connect/oledb/oledb/installing-oledb-driver-for-sql-server) if needed.
-
-## Database connection
-
-| Constant | Lab default |
-| :--- | :--- |
-| `DB_SERVER` | `localhost\SQLEXPRESS` |
-| `DB_NAME` | `MedLegacyDB` |
-| `DB_USE_WINDOWS_AUTH` | `False` |
-| `DB_UID` / `DB_PWD` | `MedLegacyApp` / `ChangeMe_LabOnly123!` |
-
-## Test accounts (from `setup.sql`)
-
-| Email | Password | Role | Hash style |
-| :--- | :--- | :--- | :--- |
-| `alice.johnson@medlegacy.local` | `Password123!` | Patient | MD5 (vulnerable flow) |
-| `bob.smith@medlegacy.local` | `Password123!` | Patient | MD5 |
-| `dr.claire@medlegacy.local` | `Password123!` | Admin | Salted SHA-256 |
-
-## URLs
-
-- Vulnerable baseline: `http://localhost:<port>/portal_vulnerable.asp`
-- Remediated secure: `http://localhost:<port>/portal_secure.asp`
-
-## US-02 login testing
+## US-02 login
 
 | Scenario | Vulnerable portal | Secure portal |
 | :--- | :--- | :--- |
@@ -51,7 +15,7 @@ Educational Classic ASP security lab. **Do not deploy to production.**
 **Open redirect lab:** sign in on the vulnerable portal with  
 `portal_vulnerable.asp?returnUrl=https://example.com` in the query string (hidden field preserves it).
 
-## US-03 profile testing
+## US-03 profile
 
 After login, the **My profile & medical notes** card appears.
 
@@ -62,7 +26,7 @@ After login, the **My profile & medical notes** card appears.
 | Save profile without CSRF token (external HTML POST) | Update succeeds | Rejected (“Invalid or expired form submission”) |
 | Profile save when logged in | Updates email / notes | Updates only with matching `csrf_token` |
 
-## US-04 lab report testing
+## US-04 lab reports
 
 After login, the **Lab reports** card lists downloads from `src/reports/`.
 
@@ -81,7 +45,7 @@ That leaves `reports/` and reads another file under the site root. Paths like `.
 **IDOR URL:**  
 `portal_vulnerable.asp?action=download&reportId=102&file=lab_report_102.txt` while logged in as Alice.
 
-## US-05 watermark / diagnostics testing
+## US-05 watermark / diagnostics
 
 After login, use **Report watermark & diagnostics**.
 
@@ -93,7 +57,7 @@ After login, use **Report watermark & diagnostics**.
 
 If vulnerable shows `WScript.Shell unavailable`, IIS is blocking that COM object — enable it for the lab app pool or test only the secure FSO path.
 
-## US-06 XML claim importer testing
+## US-06 XML claim importer
 
 After login, use **Insurance claim XML importer**.
 
@@ -123,7 +87,7 @@ After login, use **Insurance claim XML importer**.
 </Claim>
 ```
 
-## US-07 partner clinic status (SSRF) testing
+## US-07 partner clinic status (SSRF)
 
 After login, use **Partner clinic status**.
 
@@ -141,7 +105,3 @@ After login, use **Partner clinic status**.
 | `https://evil.example/health` | Fetches if reachable | Blocked |
 
 Vulnerable posts any URL through `MSXML2.ServerXMLHTTP` with no allowlist. Secure requires an exact match to `CLINIC_ALLOW_*` before `open`/`send`.
-
-## Session cookies (`web.config`)
-
-`src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.
