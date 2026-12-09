@@ -1,7 +1,7 @@
 <% Option Explicit %>
 <!--#include file="includes/md5.inc.asp"-->
 <%
-' MedLegacy Patient Portal - Vulnerable (US-01..06: auth, profile, reports, watermark, XML)
+' MedLegacy Patient Portal - Vulnerable (US-01..07: auth, profile, reports, watermark, XML, clinic SSRF)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -393,6 +393,44 @@ Sub HandleClaimImportVulnerable()
   claimErrorDisplay = claimErrorMessage
 End Sub
 
+Sub HandleClinicStatusVulnerable()
+  Dim http, clinicUrl
+  Call RequireAuthenticatedPatient()
+  clinicCheckAttempted = True
+  clinicErrorMessage = ""
+  clinicBodyDisplay = ""
+  clinicStatusCode = ""
+  clinicUrl = Request.Form("clinicUrl") & ""
+  clinicUrlValue = clinicUrl
+  clinicUrlResultDisplay = clinicUrl
+
+  On Error Resume Next
+  Set http = Server.CreateObject("MSXML2.ServerXMLHTTP")
+  If Err.Number <> 0 Then
+    clinicErrorMessage = "ServerXMLHTTP unavailable: " & Err.Description
+    clinicErrorDisplay = clinicErrorMessage
+    Err.Clear
+    Exit Sub
+  End If
+  ' [VULN: SEC-10] No allowlist — arbitrary URL
+  http.open "GET", clinicUrl, False
+  If Err.Number = 0 Then
+    http.send
+  End If
+  If Err.Number <> 0 Then
+    clinicErrorMessage = Err.Description
+    clinicErrorDisplay = clinicErrorMessage
+    Err.Clear
+    Set http = Nothing
+    Exit Sub
+  End If
+  clinicStatusCode = http.status
+  clinicBodyDisplay = http.responseText
+  Set http = Nothing
+  Err.Clear
+  clinicErrorDisplay = clinicErrorMessage
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -411,6 +449,7 @@ Dim profilePanelClass
 Dim reportsPanelClass
 Dim diagnosticsPanelClass
 Dim claimsPanelClass
+Dim clinicStatusPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
@@ -429,6 +468,13 @@ Dim claimErrorMessage
 Dim claimIdDisplay
 Dim diagnosisCodeDisplay
 Dim claimErrorDisplay
+Dim clinicCheckAttempted
+Dim clinicUrlValue
+Dim clinicBodyDisplay
+Dim clinicUrlResultDisplay
+Dim clinicErrorMessage
+Dim clinicErrorDisplay
+Dim clinicStatusCode
 
 pageModeBanner = "Vulnerable Baseline"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -458,6 +504,13 @@ claimErrorMessage = ""
 claimIdDisplay = ""
 diagnosisCodeDisplay = ""
 claimErrorDisplay = ""
+clinicCheckAttempted = False
+clinicUrlValue = ""
+clinicBodyDisplay = ""
+clinicUrlResultDisplay = ""
+clinicErrorMessage = ""
+clinicErrorDisplay = ""
+clinicStatusCode = ""
 
 If Request.QueryString("action") = "logout" Then
   Session("PatientId") = ""
@@ -495,6 +548,10 @@ If isLoggedIn Then
       Else
         If Request.Form("form_action") = "import_claim_xml" Then
           Call HandleClaimImportVulnerable()
+        Else
+          If Request.Form("form_action") = "check_clinic_status" Then
+            Call HandleClinicStatusVulnerable()
+          End If
         End If
       End If
     End If
@@ -539,6 +596,11 @@ End If
 claimsPanelClass = "card hidden"
 If isLoggedIn Then
   claimsPanelClass = "card"
+End If
+
+clinicStatusPanelClass = "card hidden"
+If isLoggedIn Then
+  clinicStatusPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -588,6 +650,9 @@ End If
     .claim-dl dt { font-weight: 600; margin-top: .5rem; }
     .claim-dl dd { margin-left: 0; }
     .claim-error { color: #842029; }
+    input.clinic-url-input { width: 100%; box-sizing: border-box; }
+    pre.clinic-response-body { max-height: 240px; overflow: auto; background: #f8f9fa; padding: .75rem; }
+    .clinic-error { color: #842029; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -713,6 +778,33 @@ End If
         </dl>
         <% If claimErrorMessage <> "" Then %>
         <p class="claim-error"><%= claimErrorDisplay %></p>
+        <% End If %>
+      </div>
+      <% End If %>
+    </section>
+    <section id="clinic-status-panel" class="<%= clinicStatusPanelClass %>">
+      <h3>Partner clinic status</h3>
+      <p class="text-muted">Check health of an approved partner clinic endpoint.</p>
+      <form method="post" action="<%= PORTAL_SELF %>" id="clinic-status-form">
+        <input type="hidden" name="form_action" value="check_clinic_status" />
+        <div class="form-row">
+          <label for="clinicUrl">Clinic health-check URL</label>
+          <input type="url" id="clinicUrl" name="clinicUrl" class="clinic-url-input"
+                 placeholder="https://partner.example/health" value="<%= clinicUrlValue %>" />
+        </div>
+        <p class="text-muted">SSRF lab: try <code>http://127.0.0.1/</code> or metadata IPs (see README).</p>
+        <button type="submit" class="btn-primary">Check status</button>
+      </form>
+      <% If clinicCheckAttempted Then %>
+      <div class="clinic-status-result">
+        <h4>Response</h4>
+        <p><strong>Target:</strong> <%= clinicUrlResultDisplay %></p>
+        <% If clinicStatusCode & "" <> "" Then %>
+        <p><strong>HTTP status:</strong> <%= clinicStatusCode %></p>
+        <% End If %>
+        <pre class="clinic-response-body"><%= clinicBodyDisplay %></pre>
+        <% If clinicErrorMessage <> "" Then %>
+        <p class="clinic-error"><%= clinicErrorDisplay %></p>
         <% End If %>
       </div>
       <% End If %>

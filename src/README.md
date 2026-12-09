@@ -123,6 +123,25 @@ After login, use **Insurance claim XML importer**.
 </Claim>
 ```
 
+## US-07 partner clinic status (SSRF) testing
+
+After login, use **Partner clinic status**.
+
+**Allowlisted URLs (secure portal only accepts these exact strings):**
+
+- `https://partner-a.medlegacy.local/health` (fictional — DNS may fail; useful for allowlist reject/accept checks)
+- `https://partner-b.medlegacy.local/status`
+- `https://httpbin.org/get` (public smoke test if outbound HTTPS is allowed)
+
+| Scenario | Vulnerable portal | Secure portal |
+| :--- | :--- | :--- |
+| `https://httpbin.org/get` | Fetches and shows body | Allowlisted — encoded body |
+| `http://127.0.0.1/` | SSRF — may leak local response | Blocked (not allowlisted) |
+| `http://169.254.169.254/latest/meta-data/` | SSRF probe (cloud metadata sim) | Blocked |
+| `https://evil.example/health` | Fetches if reachable | Blocked |
+
+Vulnerable posts any URL through `MSXML2.ServerXMLHTTP` with no allowlist. Secure requires an exact match to `CLINIC_ALLOW_*` before `open`/`send`.
+
 ## Session cookies (`web.config`)
 
 `src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.

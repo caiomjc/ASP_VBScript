@@ -1,6 +1,6 @@
 <% Option Explicit %>
 <%
-' MedLegacy Patient Portal - Remediated secure (US-01..06: auth, profile, reports, watermark, XML)
+' MedLegacy Patient Portal - Remediated secure (US-01..07: auth, profile, reports, watermark, XML, clinic)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -9,6 +9,11 @@ Const DB_UID      = "MedLegacyApp"
 Const DB_PWD      = "ChangeMe_LabOnly123!"
 
 Const PORTAL_SELF = "portal_secure.asp"
+
+' [FIX: SEC-10] Exact allowlisted partner clinic health URLs (HTTPS only)
+Const CLINIC_ALLOW_1 = "https://partner-a.medlegacy.local/health"
+Const CLINIC_ALLOW_2 = "https://partner-b.medlegacy.local/status"
+Const CLINIC_ALLOW_3 = "https://httpbin.org/get"
 
 Dim lastDbConnectionError
 
@@ -545,6 +550,69 @@ Sub HandleClaimImportSecure()
   claimErrorDisplay = Server.HTMLEncode(claimErrorMessage & "")
 End Sub
 
+Function IsAllowlistedClinicUrl(url)
+  Dim u
+  u = Trim(url & "")
+  IsAllowlistedClinicUrl = False
+  If u = CLINIC_ALLOW_1 Then
+    IsAllowlistedClinicUrl = True
+    Exit Function
+  End If
+  If u = CLINIC_ALLOW_2 Then
+    IsAllowlistedClinicUrl = True
+    Exit Function
+  End If
+  If u = CLINIC_ALLOW_3 Then
+    IsAllowlistedClinicUrl = True
+    Exit Function
+  End If
+End Function
+
+Sub HandleClinicStatusSecure()
+  Dim http, clinicUrl, body
+  Call RequireAuthenticatedPatient()
+  clinicCheckAttempted = True
+  clinicErrorMessage = ""
+  clinicErrorDisplay = ""
+  clinicBodyDisplay = ""
+  clinicStatusCode = ""
+  clinicUrl = Trim(Request.Form("clinicUrl") & "")
+  clinicUrlValue = Server.HTMLEncode(clinicUrl)
+  clinicUrlResultDisplay = Server.HTMLEncode(clinicUrl)
+
+  ' [FIX: SEC-10] Exact allowlist gate before outbound HTTP
+  If IsAllowlistedClinicUrl(clinicUrl) Then
+    On Error Resume Next
+    Set http = Server.CreateObject("MSXML2.ServerXMLHTTP")
+    If Err.Number <> 0 Then
+      clinicErrorMessage = "ServerXMLHTTP unavailable."
+      clinicErrorDisplay = Server.HTMLEncode(clinicErrorMessage & "")
+      Err.Clear
+      Exit Sub
+    End If
+    http.open "GET", clinicUrl, False
+    http.setTimeouts 5000, 5000, 10000, 10000
+    If Err.Number = 0 Then
+      http.send
+    End If
+    If Err.Number <> 0 Then
+      clinicErrorMessage = "Partner endpoint request failed."
+      clinicErrorDisplay = Server.HTMLEncode(clinicErrorMessage & "")
+      Err.Clear
+      Set http = Nothing
+      Exit Sub
+    End If
+    body = http.responseText & ""
+    clinicBodyDisplay = Server.HTMLEncode(body)
+    clinicStatusCode = http.status
+    Set http = Nothing
+    Err.Clear
+  Else
+    clinicErrorMessage = "URL is not an approved partner clinic endpoint."
+    clinicErrorDisplay = Server.HTMLEncode(clinicErrorMessage & "")
+  End If
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -561,6 +629,7 @@ Dim profilePanelClass
 Dim reportsPanelClass
 Dim diagnosticsPanelClass
 Dim claimsPanelClass
+Dim clinicStatusPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
@@ -579,6 +648,13 @@ Dim claimErrorMessage
 Dim claimIdDisplay
 Dim diagnosisCodeDisplay
 Dim claimErrorDisplay
+Dim clinicCheckAttempted
+Dim clinicUrlValue
+Dim clinicBodyDisplay
+Dim clinicUrlResultDisplay
+Dim clinicErrorMessage
+Dim clinicErrorDisplay
+Dim clinicStatusCode
 
 pageModeBanner = "Remediated Secure"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -606,6 +682,13 @@ claimErrorMessage = ""
 claimIdDisplay = ""
 diagnosisCodeDisplay = ""
 claimErrorDisplay = ""
+clinicCheckAttempted = False
+clinicUrlValue = ""
+clinicBodyDisplay = ""
+clinicUrlResultDisplay = ""
+clinicErrorMessage = ""
+clinicErrorDisplay = ""
+clinicStatusCode = ""
 
 If Request.QueryString("action") = "logout" Then
   Session.Abandon
@@ -641,6 +724,10 @@ If isLoggedIn Then
       Else
         If Request.Form("form_action") = "import_claim_xml" Then
           Call HandleClaimImportSecure()
+        Else
+          If Request.Form("form_action") = "check_clinic_status" Then
+            Call HandleClinicStatusSecure()
+          End If
         End If
       End If
     End If
@@ -687,6 +774,11 @@ End If
 claimsPanelClass = "card hidden"
 If isLoggedIn Then
   claimsPanelClass = "card"
+End If
+
+clinicStatusPanelClass = "card hidden"
+If isLoggedIn Then
+  clinicStatusPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -737,6 +829,9 @@ End If
     .claim-dl dt { font-weight: 600; margin-top: .5rem; }
     .claim-dl dd { margin-left: 0; }
     .claim-error { color: #842029; }
+    input.clinic-url-input { width: 100%; box-sizing: border-box; }
+    pre.clinic-response-body { max-height: 240px; overflow: auto; background: #f8f9fa; padding: .75rem; }
+    .clinic-error { color: #842029; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -853,6 +948,38 @@ End If
         </dl>
         <% If claimErrorMessage <> "" Then %>
         <p class="claim-error"><%= claimErrorDisplay %></p>
+        <% End If %>
+      </div>
+      <% End If %>
+    </section>
+    <section id="clinic-status-panel" class="<%= clinicStatusPanelClass %>">
+      <h3>Partner clinic status</h3>
+      <p class="text-muted">Check health of an approved partner clinic endpoint.</p>
+      <form method="post" action="<%= PORTAL_SELF %>" id="clinic-status-form">
+        <input type="hidden" name="form_action" value="check_clinic_status" />
+        <div class="form-row">
+          <label for="clinicUrl">Clinic health-check URL</label>
+          <input type="url" id="clinicUrl" name="clinicUrl" class="clinic-url-input" list="clinic-suggestions"
+                 placeholder="https://partner.example/health" value="<%= clinicUrlValue %>" />
+          <datalist id="clinic-suggestions">
+            <option value="<%= Server.HTMLEncode(CLINIC_ALLOW_1) %>"></option>
+            <option value="<%= Server.HTMLEncode(CLINIC_ALLOW_2) %>"></option>
+            <option value="<%= Server.HTMLEncode(CLINIC_ALLOW_3) %>"></option>
+          </datalist>
+        </div>
+        <p class="text-muted small">Partner shortcuts (secure build): use allowlisted URLs only.</p>
+        <button type="submit" class="btn-primary">Check status</button>
+      </form>
+      <% If clinicCheckAttempted Then %>
+      <div class="clinic-status-result">
+        <h4>Response</h4>
+        <p><strong>Target:</strong> <%= clinicUrlResultDisplay %></p>
+        <% If clinicStatusCode & "" <> "" Then %>
+        <p><strong>HTTP status:</strong> <%= Server.HTMLEncode(clinicStatusCode & "") %></p>
+        <% End If %>
+        <pre class="clinic-response-body"><%= clinicBodyDisplay %></pre>
+        <% If clinicErrorMessage <> "" Then %>
+        <p class="clinic-error"><%= clinicErrorDisplay %></p>
         <% End If %>
       </div>
       <% End If %>
