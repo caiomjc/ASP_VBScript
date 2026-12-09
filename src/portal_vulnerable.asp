@@ -1,7 +1,7 @@
 <% Option Explicit %>
 <!--#include file="includes/md5.inc.asp"-->
 <%
-' MedLegacy Patient Portal - Vulnerable (US-01..04: auth, profile, lab reports)
+' MedLegacy Patient Portal - Vulnerable (US-01..05: auth, profile, reports, watermark)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -326,6 +326,30 @@ Sub LoadLabReportListVulnerable()
   reportsTableHtml = rowsHtml
 End Sub
 
+Sub HandleWatermarkVulnerable()
+  Dim shell, reportRef, cmdLine, exitCode
+  Call RequireAuthenticatedPatient()
+  reportRef = Request.Form("reportRef") & ""
+  reportRefValue = reportRef
+
+  On Error Resume Next
+  Set shell = Server.CreateObject("WScript.Shell")
+  If Err.Number <> 0 Then
+    watermarkMessage = "WScript.Shell unavailable: " & Err.Description
+    watermarkResultMarkup = "<pre>" & watermarkMessage & "</pre>"
+    Err.Clear
+    Exit Sub
+  End If
+  ' [VULN: SEC-06] User input concatenated into cmd.exe command line
+  cmdLine = "cmd.exe /c echo Watermarking " & reportRef
+  exitCode = shell.Run(cmdLine, 0, True)
+  Set shell = Nothing
+  Err.Clear
+
+  watermarkMessage = "Shell completed with exit code: " & exitCode & " | cmd: " & cmdLine
+  watermarkResultMarkup = "<pre>" & watermarkMessage & "</pre>"
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -342,6 +366,7 @@ Dim dashboardPanelClass
 Dim adminPanelClass
 Dim profilePanelClass
 Dim reportsPanelClass
+Dim diagnosticsPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
@@ -349,6 +374,9 @@ Dim profileSSNLast4
 Dim profileUpdateMessage
 Dim profileStatusMsg
 Dim reportsTableHtml
+Dim reportRefValue
+Dim watermarkMessage
+Dim watermarkResultMarkup
 
 pageModeBanner = "Vulnerable Baseline"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -367,6 +395,9 @@ profileSSNLast4 = ""
 profileUpdateMessage = ""
 profileStatusMsg = Request.QueryString("msg") & ""
 reportsTableHtml = ""
+reportRefValue = ""
+watermarkMessage = ""
+watermarkResultMarkup = ""
 
 If Request.QueryString("action") = "logout" Then
   Session("PatientId") = ""
@@ -398,6 +429,10 @@ If isLoggedIn Then
   If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
     If Request.Form("form_action") = "update_profile" Then
       Call HandleProfileUpdateVulnerable()
+    Else
+      If Request.Form("form_action") = "watermark_report" Then
+        Call HandleWatermarkVulnerable()
+      End If
     End If
   End If
   Call LoadProfileVulnerable()
@@ -430,6 +465,11 @@ End If
 reportsPanelClass = "card hidden"
 If isLoggedIn Then
   reportsPanelClass = "card"
+End If
+
+diagnosticsPanelClass = "card hidden"
+If isLoggedIn Then
+  diagnosticsPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -473,6 +513,8 @@ End If
     .report-table { width: 100%; border-collapse: collapse; }
     .report-table th, .report-table td { text-align: left; padding: .5rem; border-bottom: 1px solid #dde3ea; }
     .report-table a { color: #0d6e6e; font-weight: 600; }
+    #diagnostics-panel .watermark-result { margin-top: .75rem; padding: .75rem; background: #f8f9fa; border-radius: 4px; font-family: Consolas, monospace; font-size: .9rem; }
+    #diagnostics-panel input#reportRef { width: 100%; max-width: 320px; box-sizing: border-box; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -559,6 +601,22 @@ End If
           <%= reportsTableHtml %>
         </tbody>
       </table>
+    </section>
+    <section id="diagnostics-panel" class="<%= diagnosticsPanelClass %>">
+      <h3>Report watermark &amp; diagnostics</h3>
+      <p class="text-muted">Enter a report reference code to queue watermarking for print/audit.</p>
+      <form method="post" action="<%= PORTAL_SELF %>" id="watermark-form">
+        <input type="hidden" name="form_action" value="watermark_report" />
+        <div class="form-row">
+          <label for="reportRef">Report reference ID</label>
+          <input type="text" id="reportRef" name="reportRef" maxlength="64"
+                 placeholder="e.g. LAB-101-A" value="<%= reportRefValue %>" />
+        </div>
+        <button type="submit" class="btn-primary">Run diagnostic / watermark</button>
+      </form>
+      <% If watermarkMessage <> "" Then %>
+      <div class="watermark-result"><%= watermarkResultMarkup %></div>
+      <% End If %>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>

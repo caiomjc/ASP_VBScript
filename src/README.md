@@ -81,6 +81,18 @@ That leaves `reports/` and reads another file under the site root. Paths like `.
 **IDOR URL:**  
 `portal_vulnerable.asp?action=download&reportId=102&file=lab_report_102.txt` while logged in as Alice.
 
+## US-05 watermark / diagnostics testing
+
+After login, use **Report watermark & diagnostics**.
+
+| Input | Vulnerable portal | Secure portal |
+| :--- | :--- | :--- |
+| `LAB-101-A` | Shell runs (`echo Watermarking …`) | Appends line to `src/reports/watermark_audit.log` |
+| `LAB-101 & whoami` | Command injection via `cmd.exe` | Rejected by `^[A-Za-z0-9\-]{1,20}$` |
+| Long / special chars | May still hit the shell | Rejected |
+
+If vulnerable shows `WScript.Shell unavailable`, IIS is blocking that COM object — enable it for the lab app pool or test only the secure FSO path.
+
 ## Session cookies (`web.config`)
 
 `src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.

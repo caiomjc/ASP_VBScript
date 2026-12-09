@@ -1,6 +1,6 @@
 <% Option Explicit %>
 <%
-' MedLegacy Patient Portal - Remediated secure (US-01..04: auth, profile, lab reports)
+' MedLegacy Patient Portal - Remediated secure (US-01..05: auth, profile, reports, watermark)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -465,6 +465,42 @@ Sub LoadLabReportListSecure()
   reportsTableHtml = rowsHtml
 End Sub
 
+Function ValidateReportRef(ref)
+  Dim re
+  ValidateReportRef = False
+  Set re = New RegExp
+  re.Pattern = "^[A-Za-z0-9\-]{1,20}$"
+  re.IgnoreCase = False
+  re.Global = False
+  If re.Test(ref & "") Then
+    ValidateReportRef = True
+  End If
+  Set re = Nothing
+End Function
+
+Sub HandleWatermarkSecure()
+  Dim reportRef, fso, auditPath, ts, stamp
+  Call RequireAuthenticatedPatient()
+  reportRef = Trim(Request.Form("reportRef") & "")
+  reportRefValue = Server.HTMLEncode(reportRef & "")
+
+  If ValidateReportRef(reportRef) Then
+    Set fso = Server.CreateObject("Scripting.FileSystemObject")
+    auditPath = fso.BuildPath(Server.MapPath("reports"), "watermark_audit.log")
+    Set ts = fso.OpenTextFile(auditPath, 8, True)
+    stamp = Now() & " | WATERMARK | ref=" & reportRef & " | user=" & Session("PatientId")
+    ts.WriteLine stamp
+    ts.Close
+    Set ts = Nothing
+    Set fso = Nothing
+    ' [FIX: SEC-06] Native VBScript/FSO only — no cmd.exe
+    watermarkMessage = "Watermark queued for reference: " & reportRef
+  Else
+    watermarkMessage = "Invalid report reference format."
+  End If
+  watermarkResultMarkup = Server.HTMLEncode(watermarkMessage & "")
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -479,6 +515,7 @@ Dim dashboardPanelClass
 Dim adminPanelClass
 Dim profilePanelClass
 Dim reportsPanelClass
+Dim diagnosticsPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
@@ -486,6 +523,9 @@ Dim profileSSNLast4
 Dim profileUpdateMessage
 Dim profileStatusMsg
 Dim reportsTableHtml
+Dim reportRefValue
+Dim watermarkMessage
+Dim watermarkResultMarkup
 
 pageModeBanner = "Remediated Secure"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -502,6 +542,9 @@ profileSSNLast4 = ""
 profileUpdateMessage = ""
 profileStatusMsg = Request.QueryString("msg") & ""
 reportsTableHtml = ""
+reportRefValue = ""
+watermarkMessage = ""
+watermarkResultMarkup = ""
 
 If Request.QueryString("action") = "logout" Then
   Session.Abandon
@@ -531,6 +574,10 @@ If isLoggedIn Then
   If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
     If Request.Form("form_action") = "update_profile" Then
       Call HandleProfileUpdateSecure()
+    Else
+      If Request.Form("form_action") = "watermark_report" Then
+        Call HandleWatermarkSecure()
+      End If
     End If
   End If
   Call LoadProfileSecure()
@@ -565,6 +612,11 @@ End If
 reportsPanelClass = "card hidden"
 If isLoggedIn Then
   reportsPanelClass = "card"
+End If
+
+diagnosticsPanelClass = "card hidden"
+If isLoggedIn Then
+  diagnosticsPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -609,6 +661,8 @@ End If
     .report-table { width: 100%; border-collapse: collapse; }
     .report-table th, .report-table td { text-align: left; padding: .5rem; border-bottom: 1px solid #dde3ea; }
     .report-table a { color: #0d6e6e; font-weight: 600; }
+    #diagnostics-panel .watermark-result { margin-top: .75rem; padding: .75rem; background: #f8f9fa; border-radius: 4px; font-family: Consolas, monospace; font-size: .9rem; }
+    #diagnostics-panel input#reportRef { width: 100%; max-width: 320px; box-sizing: border-box; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -686,6 +740,22 @@ End If
           <%= reportsTableHtml %>
         </tbody>
       </table>
+    </section>
+    <section id="diagnostics-panel" class="<%= diagnosticsPanelClass %>">
+      <h3>Report watermark &amp; diagnostics</h3>
+      <p class="text-muted">Enter a report reference code to queue watermarking for print/audit.</p>
+      <form method="post" action="<%= PORTAL_SELF %>" id="watermark-form">
+        <input type="hidden" name="form_action" value="watermark_report" />
+        <div class="form-row">
+          <label for="reportRef">Report reference ID</label>
+          <input type="text" id="reportRef" name="reportRef" maxlength="64"
+                 placeholder="e.g. LAB-101-A" value="<%= reportRefValue %>" />
+        </div>
+        <button type="submit" class="btn-primary">Run diagnostic / watermark</button>
+      </form>
+      <% If watermarkMessage <> "" Then %>
+      <div class="watermark-result"><%= watermarkResultMarkup %></div>
+      <% End If %>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>
