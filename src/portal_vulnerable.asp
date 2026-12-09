@@ -1,7 +1,7 @@
 <% Option Explicit %>
 <!--#include file="includes/md5.inc.asp"-->
 <%
-' MedLegacy Patient Portal - Vulnerable (US-01/02 + US-03 profile)
+' MedLegacy Patient Portal - Vulnerable (US-01..04: auth, profile, lab reports)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -237,6 +237,95 @@ Sub HandleProfileUpdateVulnerable()
   ' [VULN: SEC-04] Missing Response.End after redirect
 End Sub
 
+Sub WriteTextFileToResponse(fso, physicalPath)
+  Dim ts, content
+  Response.Clear
+  Response.Buffer = True
+  Response.ContentType = "text/plain"
+  Response.AddHeader "Content-Disposition", "attachment; filename=""" & fso.GetFileName(physicalPath) & """"
+  Set ts = fso.OpenTextFile(physicalPath, 1, False)
+  content = ts.ReadAll
+  ts.Close
+  Set ts = Nothing
+  Response.Write content
+  Response.End
+End Sub
+
+Sub HandleLabDownloadVulnerable()
+  Dim fso, fullPath, fileParam, reportId, localConn, rs, sql
+  Call RequireAuthenticatedPatient()
+  fileParam = Request.QueryString("file") & ""
+  reportId = Request.QueryString("reportId") & ""
+
+  ' [VULN: SEC-04] Lookup by reportId only — not tied to Session("PatientId")
+  If reportId <> "" Then
+    sql = "SELECT Title, FileName FROM dbo.LabReports WHERE ReportId = " & reportId
+    Set localConn = GetDbConnection()
+    If Not localConn Is Nothing Then
+      On Error Resume Next
+      Set rs = localConn.Execute(sql)
+      If Not rs Is Nothing Then
+        rs.Close
+        Set rs = Nothing
+      End If
+      Err.Clear
+      Call CloseDbConnection(localConn)
+    End If
+  End If
+
+  ' [VULN: SEC-03] Join user path onto physical reports folder (allows ..\ traversal).
+  ' Demo with file=../web.config (site root). Paths outside src\ often 404 due to ACLs.
+  Set fso = Server.CreateObject("Scripting.FileSystemObject")
+  fullPath = fso.GetAbsolutePathName(Server.MapPath("reports") & "\" & Replace(fileParam, "/", "\"))
+  If fso.FileExists(fullPath) Then
+    Call WriteTextFileToResponse(fso, fullPath)
+  Else
+    Response.Status = "404 Not Found"
+    Response.Write "File not found: " & Server.HTMLEncode(fullPath & "")
+    Response.End
+  End If
+  Set fso = Nothing
+End Sub
+
+Sub LoadLabReportListVulnerable()
+  Dim localConn, rs, sql, rowsHtml
+  Call RequireAuthenticatedPatient()
+  reportsTableHtml = ""
+  rowsHtml = ""
+  ' [VULN: SEC-04] List all reports — no Session PatientId filter (IDOR demo)
+  sql = "SELECT ReportId, PatientId, Title, FileName FROM dbo.LabReports ORDER BY ReportId"
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    reportsTableHtml = "<tr><td colspan=""4"">Unable to load reports.</td></tr>"
+    Exit Sub
+  End If
+  On Error Resume Next
+  Set rs = localConn.Execute(sql)
+  If Err.Number = 0 Then
+    If Not rs Is Nothing Then
+      Do While Not rs.EOF
+        rowsHtml = rowsHtml & "<tr>"
+        rowsHtml = rowsHtml & "<td>" & Server.HTMLEncode(rs("ReportId") & "") & "</td>"
+        rowsHtml = rowsHtml & "<td>" & Server.HTMLEncode(rs("Title") & "") & "</td>"
+        rowsHtml = rowsHtml & "<td>" & Server.HTMLEncode(rs("PatientId") & "") & "</td>"
+        rowsHtml = rowsHtml & "<td><a href=""" & PORTAL_SELF & "?action=download&amp;reportId=" & _
+                   Server.HTMLEncode(rs("ReportId") & "") & "&amp;file=" & Server.URLEncode(rs("FileName") & "") & _
+                   """>Download</a></td>"
+        rowsHtml = rowsHtml & "</tr>"
+        rs.MoveNext
+      Loop
+      rs.Close
+      Set rs = Nothing
+    End If
+  End If
+  Err.Clear
+  Call CloseDbConnection(localConn)
+  If rowsHtml = "" Then
+    rowsHtml = "<tr><td colspan=""4"">No reports found.</td></tr>"
+  End If
+  reportsTableHtml = rowsHtml
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -252,12 +341,14 @@ Dim authPanelClass
 Dim dashboardPanelClass
 Dim adminPanelClass
 Dim profilePanelClass
+Dim reportsPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
 Dim profileSSNLast4
 Dim profileUpdateMessage
 Dim profileStatusMsg
+Dim reportsTableHtml
 
 pageModeBanner = "Vulnerable Baseline"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -275,6 +366,7 @@ profileMedicalNotes = ""
 profileSSNLast4 = ""
 profileUpdateMessage = ""
 profileStatusMsg = Request.QueryString("msg") & ""
+reportsTableHtml = ""
 
 If Request.QueryString("action") = "logout" Then
   Session("PatientId") = ""
@@ -284,6 +376,10 @@ If Request.QueryString("action") = "logout" Then
   Response.Cookies("UserRole").Expires = DateAdd("d", -1, Now())
   Response.Redirect PORTAL_SELF
   Response.End
+End If
+
+If Request.QueryString("action") = "download" Then
+  Call HandleLabDownloadVulnerable()
 End If
 
 If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
@@ -305,6 +401,7 @@ If isLoggedIn Then
     End If
   End If
   Call LoadProfileVulnerable()
+  Call LoadLabReportListVulnerable()
 End If
 
 ' [VULN: SEC-08] Trusting client-controlled UserRole cookie for authorization UI
@@ -328,6 +425,11 @@ End If
 profilePanelClass = "card hidden"
 If isLoggedIn Then
   profilePanelClass = "card"
+End If
+
+reportsPanelClass = "card hidden"
+If isLoggedIn Then
+  reportsPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -368,6 +470,9 @@ End If
     input[type=email] { width: 100%; max-width: 100%; box-sizing: border-box; }
     .readonly-field { font-weight: 600; }
     .status-banner { padding: .5rem .75rem; border-radius: 4px; background: #e8f4f4; margin-bottom: .75rem; }
+    .report-table { width: 100%; border-collapse: collapse; }
+    .report-table th, .report-table td { text-align: left; padding: .5rem; border-bottom: 1px solid #dde3ea; }
+    .report-table a { color: #0d6e6e; font-weight: 600; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -444,6 +549,16 @@ End If
         </div>
         <button type="submit" class="btn-primary">Save profile</button>
       </form>
+    </section>
+    <section id="reports-panel" class="<%= reportsPanelClass %>">
+      <h3>Lab reports</h3>
+      <p class="text-muted">Try changing <code>reportId</code> or <code>file</code> in the download URL (IDOR / path traversal lab).</p>
+      <table class="report-table">
+        <thead><tr><th>ID</th><th>Title</th><th>Patient</th><th></th></tr></thead>
+        <tbody>
+          <%= reportsTableHtml %>
+        </tbody>
+      </table>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>

@@ -1,6 +1,6 @@
 <% Option Explicit %>
 <%
-' MedLegacy Patient Portal - Remediated secure (US-01/02 + US-03 profile)
+' MedLegacy Patient Portal - Remediated secure (US-01..04: auth, profile, lab reports)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -333,6 +333,138 @@ Sub HandleProfileUpdateSecure()
   Response.End
 End Sub
 
+Sub WriteTextFileToResponse(fso, physicalPath)
+  Dim ts, content
+  Response.Clear
+  Response.Buffer = True
+  Response.ContentType = "text/plain"
+  Response.AddHeader "Content-Disposition", "attachment; filename=""" & fso.GetFileName(physicalPath) & """"
+  Set ts = fso.OpenTextFile(physicalPath, 1, False)
+  content = ts.ReadAll
+  ts.Close
+  Set ts = Nothing
+  Response.Write content
+  Response.End
+End Sub
+
+Function IsAllowedReportExtension(fileName)
+  Dim fsoLocal, ext
+  IsAllowedReportExtension = False
+  Set fsoLocal = Server.CreateObject("Scripting.FileSystemObject")
+  ext = LCase(fsoLocal.GetExtensionName(fileName & ""))
+  Set fsoLocal = Nothing
+  If ext = "txt" Then
+    IsAllowedReportExtension = True
+  Else
+    If ext = "pdf" Then
+      IsAllowedReportExtension = True
+    End If
+  End If
+End Function
+
+Sub HandleLabDownloadSecure()
+  Dim fso, fullPath, reportIdRaw, reportId, pid, localConn, cmd, rs, rawFileName, safeFile, reportsPath
+  Call RequireAuthenticatedPatient()
+  pid = Session("PatientId") & ""
+  reportIdRaw = Request.QueryString("reportId") & ""
+  If IsNumeric(reportIdRaw) = False Then
+    Response.Status = "400 Bad Request"
+    Response.Write "Invalid report id."
+    Response.End
+  End If
+  reportId = CLng(reportIdRaw)
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    Response.Status = "500 Internal Server Error"
+    Response.Write "Unable to download report."
+    Response.End
+  End If
+  Set cmd = Server.CreateObject("ADODB.Command")
+  Set cmd.ActiveConnection = localConn
+  cmd.CommandType = 1
+  ' [FIX: SEC-04] Report must belong to Session PatientId
+  cmd.CommandText = "SELECT FileName, Title FROM dbo.LabReports WHERE ReportId = ? AND PatientId = ?"
+  cmd.Parameters.Append cmd.CreateParameter("@ReportId", 3, 1, , reportId)
+  cmd.Parameters.Append cmd.CreateParameter("@PatientId", 3, 1, , CLng(pid))
+  On Error Resume Next
+  Set rs = cmd.Execute()
+  rawFileName = ""
+  If Err.Number = 0 Then
+    If Not rs Is Nothing Then
+      If Not rs.EOF Then
+        rawFileName = rs("FileName") & ""
+      End If
+      rs.Close
+      Set rs = Nothing
+    End If
+  End If
+  Err.Clear
+  Set cmd = Nothing
+  Call CloseDbConnection(localConn)
+  If rawFileName = "" Then
+    Response.Status = "404 Not Found"
+    Response.Write "Report not found."
+    Response.End
+  End If
+  Set fso = Server.CreateObject("Scripting.FileSystemObject")
+  ' [FIX: SEC-03] Filename from DB only; strip path; allowlist extension
+  safeFile = fso.GetFileName(rawFileName)
+  If IsAllowedReportExtension(safeFile) Then
+    reportsPath = Server.MapPath("reports")
+    fullPath = fso.BuildPath(reportsPath, safeFile)
+    If fso.FileExists(fullPath) Then
+      Call WriteTextFileToResponse(fso, fullPath)
+    End If
+  End If
+  Set fso = Nothing
+  Response.Status = "404 Not Found"
+  Response.Write "File not found."
+  Response.End
+End Sub
+
+Sub LoadLabReportListSecure()
+  Dim localConn, cmd, rs, pid, rowsHtml
+  Call RequireAuthenticatedPatient()
+  reportsTableHtml = ""
+  rowsHtml = ""
+  pid = Session("PatientId") & ""
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    reportsTableHtml = "<tr><td colspan=""3"">Unable to load reports.</td></tr>"
+    Exit Sub
+  End If
+  Set cmd = Server.CreateObject("ADODB.Command")
+  Set cmd.ActiveConnection = localConn
+  cmd.CommandType = 1
+  ' [FIX: SEC-04] List scoped to Session PatientId
+  cmd.CommandText = "SELECT ReportId, Title, FileName, CreatedAt FROM dbo.LabReports WHERE PatientId = ? ORDER BY CreatedAt DESC"
+  cmd.Parameters.Append cmd.CreateParameter("@PatientId", 3, 1, , CLng(pid))
+  On Error Resume Next
+  Set rs = cmd.Execute()
+  If Err.Number = 0 Then
+    If Not rs Is Nothing Then
+      Do While Not rs.EOF
+        rowsHtml = rowsHtml & "<tr>"
+        rowsHtml = rowsHtml & "<td>" & Server.HTMLEncode(rs("ReportId") & "") & "</td>"
+        rowsHtml = rowsHtml & "<td>" & Server.HTMLEncode(rs("Title") & "") & "</td>"
+        rowsHtml = rowsHtml & "<td><a href=""" & PORTAL_SELF & "?action=download&amp;reportId=" & _
+                   Server.HTMLEncode(rs("ReportId") & "") & """>Download</a></td>"
+        rowsHtml = rowsHtml & "</tr>"
+        rs.MoveNext
+      Loop
+      rs.Close
+      Set rs = Nothing
+    End If
+  End If
+  Err.Clear
+  Set cmd = Nothing
+  Call CloseDbConnection(localConn)
+  If rowsHtml = "" Then
+    rowsHtml = "<tr><td colspan=""3"">No reports found.</td></tr>"
+  End If
+  reportsTableHtml = rowsHtml
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -346,12 +478,14 @@ Dim authPanelClass
 Dim dashboardPanelClass
 Dim adminPanelClass
 Dim profilePanelClass
+Dim reportsPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
 Dim profileSSNLast4
 Dim profileUpdateMessage
 Dim profileStatusMsg
+Dim reportsTableHtml
 
 pageModeBanner = "Remediated Secure"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -367,11 +501,16 @@ profileMedicalNotes = ""
 profileSSNLast4 = ""
 profileUpdateMessage = ""
 profileStatusMsg = Request.QueryString("msg") & ""
+reportsTableHtml = ""
 
 If Request.QueryString("action") = "logout" Then
   Session.Abandon
   Response.Redirect PORTAL_SELF
   Response.End
+End If
+
+If Request.QueryString("action") = "download" Then
+  Call HandleLabDownloadSecure()
 End If
 
 ' [FIX: SEC-09] Session cookie flags documented in web.config / README
@@ -395,6 +534,7 @@ If isLoggedIn Then
     End If
   End If
   Call LoadProfileSecure()
+  Call LoadLabReportListSecure()
 End If
 
 ' [FIX: SEC-08] Server-side Session role only — ignore Request.Cookies("UserRole")
@@ -420,6 +560,11 @@ End If
 profilePanelClass = "card hidden"
 If isLoggedIn Then
   profilePanelClass = "card"
+End If
+
+reportsPanelClass = "card hidden"
+If isLoggedIn Then
+  reportsPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -461,6 +606,9 @@ End If
     input[type=email] { width: 100%; max-width: 100%; box-sizing: border-box; }
     .readonly-field { font-weight: 600; }
     .status-banner { padding: .5rem .75rem; border-radius: 4px; background: #e8f4f4; margin-bottom: .75rem; }
+    .report-table { width: 100%; border-collapse: collapse; }
+    .report-table th, .report-table td { text-align: left; padding: .5rem; border-bottom: 1px solid #dde3ea; }
+    .report-table a { color: #0d6e6e; font-weight: 600; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -528,6 +676,16 @@ End If
         </div>
         <button type="submit" class="btn-primary">Save profile</button>
       </form>
+    </section>
+    <section id="reports-panel" class="<%= reportsPanelClass %>">
+      <h3>Lab reports</h3>
+      <p class="text-muted">Downloads use report id only; ownership is checked server-side.</p>
+      <table class="report-table">
+        <thead><tr><th>ID</th><th>Title</th><th></th></tr></thead>
+        <tbody>
+          <%= reportsTableHtml %>
+        </tbody>
+      </table>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>

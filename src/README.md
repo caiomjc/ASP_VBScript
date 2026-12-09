@@ -62,6 +62,25 @@ After login, the **My profile & medical notes** card appears.
 | Save profile without CSRF token (external HTML POST) | Update succeeds | Rejected (“Invalid or expired form submission”) |
 | Profile save when logged in | Updates email / notes | Updates only with matching `csrf_token` |
 
+## US-04 lab report testing
+
+After login, the **Lab reports** card lists downloads from `src/reports/`.
+
+| Scenario | Vulnerable portal | Secure portal |
+| :--- | :--- | :--- |
+| Alice downloads report `101` | Success | Success |
+| Alice opens download for `reportId=102` (Bob) | IDOR — Bob’s file/metadata reachable | 404 / not listed |
+| Path traversal under `src/reports` | Can read other files under the site via `../` | Ignored — filename comes from DB only |
+| Download URL with `file=` query | Joined onto physical `reports\` path | Not used |
+
+**Traversal URL (IIS site root = `src/`):**  
+`portal_vulnerable.asp?action=download&reportId=101&file=../web.config`
+
+That leaves `reports/` and reads another file under the site root. Paths like `../../Docs/Scripts/setup.sql` often 404 under IIS because the app pool cannot read outside the site folder.
+
+**IDOR URL:**  
+`portal_vulnerable.asp?action=download&reportId=102&file=lab_report_102.txt` while logged in as Alice.
+
 ## Session cookies (`web.config`)
 
 `src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.
