@@ -1,6 +1,6 @@
 <% Option Explicit %>
 <%
-' MedLegacy Patient Portal - Remediated secure (US-01 shell + US-02 auth)
+' MedLegacy Patient Portal - Remediated secure (US-01/02 + US-03 profile)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -208,6 +208,131 @@ Sub HandleLoginSecure()
   End If
 End Sub
 
+Sub RequireAuthenticatedPatient()
+  Dim pid
+  pid = Session("PatientId") & ""
+  If pid = "" Then
+    Response.Redirect PORTAL_SELF
+    Response.End
+  End If
+End Sub
+
+Function GenerateCsrfToken()
+  Dim i, token, n
+  Randomize
+  token = ""
+  For i = 1 To 32
+    n = Int(Rnd() * 16)
+    token = token & Hex(n)
+  Next
+  GenerateCsrfToken = LCase(token)
+End Function
+
+Sub EnsureCsrfToken()
+  Dim token
+  token = Session("CsrfToken") & ""
+  If token = "" Then
+    Session("CsrfToken") = GenerateCsrfToken()
+  End If
+End Sub
+
+Function ValidateCsrfToken()
+  Dim posted, expected
+  posted = Request.Form("csrf_token") & ""
+  expected = Session("CsrfToken") & ""
+  ValidateCsrfToken = False
+  If expected = "" Then
+    Exit Function
+  End If
+  If posted = "" Then
+    Exit Function
+  End If
+  If posted = expected Then
+    ValidateCsrfToken = True
+  End If
+End Function
+
+Sub LoadProfileSecure()
+  Dim localConn, cmd, rs, pid
+  Call RequireAuthenticatedPatient()
+  pid = Session("PatientId") & ""
+  If pid = "" Then
+    Exit Sub
+  End If
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    profileUpdateMessage = "Unable to load profile."
+    Exit Sub
+  End If
+  Set cmd = Server.CreateObject("ADODB.Command")
+  Set cmd.ActiveConnection = localConn
+  cmd.CommandType = 1
+  ' [FIX: SEC-04] Scope profile query to Session PatientId
+  cmd.CommandText = "SELECT Email, FullName, MedicalNotes, SSNLast4 FROM dbo.Patients WHERE PatientId = ?"
+  cmd.Parameters.Append cmd.CreateParameter("@PatientId", 3, 1, , CLng(pid))
+  On Error Resume Next
+  Set rs = cmd.Execute()
+  If Err.Number = 0 Then
+    If Not rs Is Nothing Then
+      If Not rs.EOF Then
+        profileEmail = rs("Email") & ""
+        profileFullName = rs("FullName") & ""
+        profileMedicalNotes = rs("MedicalNotes") & ""
+        profileSSNLast4 = rs("SSNLast4") & ""
+      End If
+      rs.Close
+      Set rs = Nothing
+    End If
+  End If
+  Err.Clear
+  Set cmd = Nothing
+  Call CloseDbConnection(localConn)
+End Sub
+
+Sub HandleProfileUpdateSecure()
+  Dim localConn, cmd, pid, newEmail, newNotes
+  Call RequireAuthenticatedPatient()
+  ' [FIX: SEC-05]
+  If ValidateCsrfToken() = False Then
+    profileUpdateMessage = "Invalid or expired form submission."
+    Exit Sub
+  End If
+  pid = Session("PatientId") & ""
+  If pid = "" Then
+    Exit Sub
+  End If
+  newEmail = Request.Form("email") & ""
+  newNotes = Request.Form("medical_notes") & ""
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    profileUpdateMessage = "Unable to save profile."
+    Exit Sub
+  End If
+  Set cmd = Server.CreateObject("ADODB.Command")
+  Set cmd.ActiveConnection = localConn
+  cmd.CommandType = 1
+  ' [FIX: SEC-04] Parameterized UPDATE scoped to Session PatientId
+  cmd.CommandText = "UPDATE dbo.Patients SET Email = ?, MedicalNotes = ? WHERE PatientId = ?"
+  cmd.Parameters.Append cmd.CreateParameter("@Email", 200, 1, 150, newEmail)
+  cmd.Parameters.Append cmd.CreateParameter("@MedicalNotes", 203, 1, -1, newNotes)
+  cmd.Parameters.Append cmd.CreateParameter("@PatientId", 3, 1, , CLng(pid))
+  On Error Resume Next
+  cmd.Execute
+  If Err.Number <> 0 Then
+    profileUpdateMessage = "Unable to save profile."
+    Err.Clear
+    Set cmd = Nothing
+    Call CloseDbConnection(localConn)
+    Exit Sub
+  End If
+  Err.Clear
+  Set cmd = Nothing
+  Call CloseDbConnection(localConn)
+  Session("Email") = newEmail
+  Response.Redirect PORTAL_SELF & "?msg=Profile+updated"
+  Response.End
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -220,6 +345,13 @@ Dim loginEmailValue
 Dim authPanelClass
 Dim dashboardPanelClass
 Dim adminPanelClass
+Dim profilePanelClass
+Dim profileEmail
+Dim profileFullName
+Dim profileMedicalNotes
+Dim profileSSNLast4
+Dim profileUpdateMessage
+Dim profileStatusMsg
 
 pageModeBanner = "Remediated Secure"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -229,6 +361,12 @@ userRoleDisplay = ""
 adminPanelVisible = False
 loginMessage = ""
 loginEmailValue = ""
+profileEmail = ""
+profileFullName = ""
+profileMedicalNotes = ""
+profileSSNLast4 = ""
+profileUpdateMessage = ""
+profileStatusMsg = Request.QueryString("msg") & ""
 
 If Request.QueryString("action") = "logout" Then
   Session.Abandon
@@ -249,6 +387,16 @@ If Session("PatientId") & "" <> "" Then
   userRoleDisplay = Session("UserRole") & ""
 End If
 
+If isLoggedIn Then
+  Call EnsureCsrfToken()
+  If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
+    If Request.Form("form_action") = "update_profile" Then
+      Call HandleProfileUpdateSecure()
+    End If
+  End If
+  Call LoadProfileSecure()
+End If
+
 ' [FIX: SEC-08] Server-side Session role only — ignore Request.Cookies("UserRole")
 adminPanelVisible = False
 If isLoggedIn Then
@@ -267,6 +415,11 @@ End If
 dashboardPanelClass = "card hidden"
 If isLoggedIn Then
   dashboardPanelClass = "card"
+End If
+
+profilePanelClass = "card hidden"
+If isLoggedIn Then
+  profilePanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -303,6 +456,11 @@ End If
     .login-error { background: #e8f4f4; padding: .5rem .75rem; border-radius: 4px; margin-bottom: .75rem; }
     .dashboard-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
     .dashboard-header a { color: #0d6e6e; }
+    .profile-notes { border: 1px solid #dde3ea; padding: .75rem; background: #fafbfc; margin-bottom: 1rem; }
+    textarea.medical-notes { width: 100%; font-family: inherit; box-sizing: border-box; }
+    input[type=email] { width: 100%; max-width: 100%; box-sizing: border-box; }
+    .readonly-field { font-weight: 600; }
+    .status-banner { padding: .5rem .75rem; border-radius: 4px; background: #e8f4f4; margin-bottom: .75rem; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -339,6 +497,37 @@ End If
         <a href="<%= PORTAL_SELF %>?action=logout">Sign out</a>
       </div>
       <p class="text-muted">Role: <%= Server.HTMLEncode(userRoleDisplay & "") %></p>
+    </section>
+    <section id="profile-panel" class="<%= profilePanelClass %>">
+      <h3>My profile &amp; medical notes</h3>
+      <% If profileStatusMsg <> "" Then %>
+      <div class="status-banner"><%= Server.HTMLEncode(profileStatusMsg & "") %></div>
+      <% End If %>
+      <% If profileUpdateMessage <> "" Then %>
+      <div class="status-banner"><%= Server.HTMLEncode(profileUpdateMessage & "") %></div>
+      <% End If %>
+      <p><strong>Name:</strong>
+        <% ' [FIX: SEC-02] Encode all dynamic profile fields %>
+        <%= Server.HTMLEncode(profileFullName & "") %>
+      </p>
+      <div class="profile-notes"><%= Server.HTMLEncode(profileMedicalNotes & "") %></div>
+      <form method="post" action="<%= PORTAL_SELF %>" id="profile-form">
+        <input type="hidden" name="form_action" value="update_profile" />
+        <input type="hidden" name="csrf_token" value="<%= Server.HTMLEncode(Session("CsrfToken") & "") %>" />
+        <div class="form-row">
+          <label for="profile-email">Email</label>
+          <input type="email" id="profile-email" name="email" value="<%= Server.HTMLEncode(profileEmail & "") %>" required />
+        </div>
+        <div class="form-row">
+          <label for="medical_notes">Medical notes</label>
+          <textarea id="medical_notes" name="medical_notes" class="medical-notes" rows="8"><%= Server.HTMLEncode(profileMedicalNotes & "") %></textarea>
+        </div>
+        <div class="form-row">
+          <label>SSN (last 4)</label>
+          <span class="readonly-field"><%= Server.HTMLEncode(profileSSNLast4 & "") %></span>
+        </div>
+        <button type="submit" class="btn-primary">Save profile</button>
+      </form>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>

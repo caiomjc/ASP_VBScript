@@ -51,6 +51,17 @@ Educational Classic ASP security lab. **Do not deploy to production.**
 **Open redirect lab:** sign in on the vulnerable portal with  
 `portal_vulnerable.asp?returnUrl=https://example.com` in the query string (hidden field preserves it).
 
+## US-03 profile testing
+
+After login, the **My profile & medical notes** card appears.
+
+| Scenario | Vulnerable portal | Secure portal |
+| :--- | :--- | :--- |
+| Alice notes contain `<script>…</script>` | Stored XSS executes in the browser | Script shown as plain text |
+| Open `?msg=<script>alert(1)</script>` while logged in | Reflected XSS | Encoded / no script execution |
+| Save profile without CSRF token (external HTML POST) | Update succeeds | Rejected (“Invalid or expired form submission”) |
+| Profile save when logged in | Updates email / notes | Updates only with matching `csrf_token` |
+
 ## Session cookies (`web.config`)
 
 `src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.

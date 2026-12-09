@@ -1,7 +1,7 @@
 <% Option Explicit %>
 <!--#include file="includes/md5.inc.asp"-->
 <%
-' MedLegacy Patient Portal - Vulnerable baseline (US-01 shell + US-02 auth)
+' MedLegacy Patient Portal - Vulnerable (US-01/02 + US-03 profile)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -165,6 +165,78 @@ Sub HandleLoginVulnerable()
   End If
 End Sub
 
+Sub RequireAuthenticatedPatient()
+  Dim pid
+  pid = Session("PatientId") & ""
+  If pid = "" Then
+    Response.Redirect PORTAL_SELF
+    ' [VULN: SEC-04] Intentionally missing Response.End — execution may continue
+  End If
+End Sub
+
+Sub LoadProfileVulnerable()
+  Dim localConn, rs, sql, pid
+  Call RequireAuthenticatedPatient()
+  pid = Session("PatientId") & ""
+  If pid = "" Then
+    Exit Sub
+  End If
+  sql = "SELECT Email, FullName, MedicalNotes, SSNLast4 FROM dbo.Patients WHERE PatientId = " & pid
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    profileUpdateMessage = "Unable to load profile."
+    Exit Sub
+  End If
+  On Error Resume Next
+  Set rs = localConn.Execute(sql)
+  If Err.Number = 0 Then
+    If Not rs Is Nothing Then
+      If Not rs.EOF Then
+        profileEmail = rs("Email") & ""
+        profileFullName = rs("FullName") & ""
+        profileMedicalNotes = rs("MedicalNotes") & ""
+        profileSSNLast4 = rs("SSNLast4") & ""
+      End If
+      rs.Close
+      Set rs = Nothing
+    End If
+  End If
+  Err.Clear
+  Call CloseDbConnection(localConn)
+End Sub
+
+Sub HandleProfileUpdateVulnerable()
+  Dim localConn, sql, pid, newEmail, newNotes
+  ' [VULN: SEC-05] No CSRF token validation
+  Call RequireAuthenticatedPatient()
+  pid = Session("PatientId") & ""
+  If pid = "" Then
+    Exit Sub
+  End If
+  newEmail = Request.Form("email") & ""
+  newNotes = Request.Form("medical_notes") & ""
+  sql = "UPDATE dbo.Patients SET Email = '" & Replace(newEmail, "'", "''") & "', " & _
+        "MedicalNotes = N'" & Replace(newNotes, "'", "''") & "' WHERE PatientId = " & pid
+  Set localConn = GetDbConnection()
+  If localConn Is Nothing Then
+    profileUpdateMessage = "Unable to save profile."
+    Exit Sub
+  End If
+  On Error Resume Next
+  localConn.Execute sql
+  If Err.Number <> 0 Then
+    profileUpdateMessage = Err.Description
+    Err.Clear
+    Call CloseDbConnection(localConn)
+    Exit Sub
+  End If
+  Err.Clear
+  Call CloseDbConnection(localConn)
+  Session("Email") = newEmail
+  Response.Redirect PORTAL_SELF & "?msg=Profile+updated"
+  ' [VULN: SEC-04] Missing Response.End after redirect
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -179,6 +251,13 @@ Dim loginSqlDisplay
 Dim authPanelClass
 Dim dashboardPanelClass
 Dim adminPanelClass
+Dim profilePanelClass
+Dim profileEmail
+Dim profileFullName
+Dim profileMedicalNotes
+Dim profileSSNLast4
+Dim profileUpdateMessage
+Dim profileStatusMsg
 
 pageModeBanner = "Vulnerable Baseline"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -190,6 +269,12 @@ loginMessage = ""
 loginEmailValue = ""
 loginErrDescription = ""
 loginSqlDisplay = ""
+profileEmail = ""
+profileFullName = ""
+profileMedicalNotes = ""
+profileSSNLast4 = ""
+profileUpdateMessage = ""
+profileStatusMsg = Request.QueryString("msg") & ""
 
 If Request.QueryString("action") = "logout" Then
   Session("PatientId") = ""
@@ -213,6 +298,15 @@ If Session("PatientId") & "" <> "" Then
   userRoleDisplay = Request.Cookies("UserRole") & ""
 End If
 
+If isLoggedIn Then
+  If UCase(Request.ServerVariables("REQUEST_METHOD")) = "POST" Then
+    If Request.Form("form_action") = "update_profile" Then
+      Call HandleProfileUpdateVulnerable()
+    End If
+  End If
+  Call LoadProfileVulnerable()
+End If
+
 ' [VULN: SEC-08] Trusting client-controlled UserRole cookie for authorization UI
 adminPanelVisible = False
 If Request.Cookies("UserRole") <> "" Then
@@ -229,6 +323,11 @@ End If
 dashboardPanelClass = "card hidden"
 If isLoggedIn Then
   dashboardPanelClass = "card"
+End If
+
+profilePanelClass = "card hidden"
+If isLoggedIn Then
+  profilePanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -264,6 +363,11 @@ End If
     .login-tech-error pre { background: #fff3cd; padding: .5rem; overflow: auto; font-size: .8rem; }
     .dashboard-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
     .dashboard-header a { color: #0d6e6e; }
+    .profile-notes { border: 1px solid #dde3ea; padding: .75rem; background: #fafbfc; margin-bottom: 1rem; }
+    textarea.medical-notes { width: 100%; font-family: inherit; box-sizing: border-box; }
+    input[type=email] { width: 100%; max-width: 100%; box-sizing: border-box; }
+    .readonly-field { font-weight: 600; }
+    .status-banner { padding: .5rem .75rem; border-radius: 4px; background: #e8f4f4; margin-bottom: .75rem; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -308,6 +412,38 @@ End If
         <a href="<%= PORTAL_SELF %>?action=logout">Sign out</a>
       </div>
       <p class="text-muted">Role: <%= Server.HTMLEncode(userRoleDisplay & "") %></p>
+    </section>
+    <section id="profile-panel" class="<%= profilePanelClass %>">
+      <h3>My profile &amp; medical notes</h3>
+      <% If profileStatusMsg <> "" Then %>
+      <% ' [VULN: SEC-02] Unencoded QueryString msg — reflected XSS %>
+      <div class="status-banner"><%= profileStatusMsg %></div>
+      <% End If %>
+      <% If profileUpdateMessage <> "" Then %>
+      <div class="status-banner"><%= profileUpdateMessage %></div>
+      <% End If %>
+      <p><strong>Name:</strong>
+        <% ' [VULN: SEC-02] Raw FullName / MedicalNotes / form values %>
+        <%= profileFullName %>
+      </p>
+      <div class="profile-notes"><%= profileMedicalNotes %></div>
+      <form method="post" action="<%= PORTAL_SELF %>" id="profile-form">
+        <input type="hidden" name="form_action" value="update_profile" />
+        <% ' [VULN: SEC-05] No csrf_token field %>
+        <div class="form-row">
+          <label for="profile-email">Email</label>
+          <input type="email" id="profile-email" name="email" value="<%= profileEmail %>" required />
+        </div>
+        <div class="form-row">
+          <label for="medical_notes">Medical notes</label>
+          <textarea id="medical_notes" name="medical_notes" class="medical-notes" rows="8"><%= profileMedicalNotes %></textarea>
+        </div>
+        <div class="form-row">
+          <label>SSN (last 4)</label>
+          <span class="readonly-field"><%= profileSSNLast4 %></span>
+        </div>
+        <button type="submit" class="btn-primary">Save profile</button>
+      </form>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
       <h3>Administrator Tools</h3>
