@@ -93,6 +93,36 @@ After login, use **Report watermark & diagnostics**.
 
 If vulnerable shows `WScript.Shell unavailable`, IIS is blocking that COM object — enable it for the lab app pool or test only the secure FSO path.
 
+## US-06 XML claim importer testing
+
+After login, use **Insurance claim XML importer**.
+
+**Benign XML** (both portals should extract fields):
+
+```xml
+<Claim>
+  <ClaimId>CLM-2025-88421</ClaimId>
+  <DiagnosisCode>E11.9</DiagnosisCode>
+</Claim>
+```
+
+| Scenario | Vulnerable portal | Secure portal |
+| :--- | :--- | :--- |
+| Benign claim above | Claim ID + diagnosis shown | Same, HTML-encoded |
+| XXE `file:///c:/windows/win.ini` in `<ClaimId>` | Entity may expand into Claim ID | Parse fails / DTD prohibited |
+| `<ClaimId><script>alert(1)</script></ClaimId>` | Script may run in page | Escaped as text |
+
+**XXE probe (vulnerable only):**
+
+```xml
+<?xml version="1.0"?>
+<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///c:/windows/win.ini">]>
+<Claim>
+  <ClaimId>&xxe;</ClaimId>
+  <DiagnosisCode>TEST</DiagnosisCode>
+</Claim>
+```
+
 ## Session cookies (`web.config`)
 
 `src/web.config` sets `httpOnlyCookies="true"`. Set `requireSSL="true"` when you host over HTTPS only.

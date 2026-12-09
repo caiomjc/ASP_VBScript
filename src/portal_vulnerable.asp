@@ -1,7 +1,7 @@
 <% Option Explicit %>
 <!--#include file="includes/md5.inc.asp"-->
 <%
-' MedLegacy Patient Portal - Vulnerable (US-01..05: auth, profile, reports, watermark)
+' MedLegacy Patient Portal - Vulnerable (US-01..06: auth, profile, reports, watermark, XML)
 
 Const DB_SERVER   = "localhost\SQLEXPRESS"
 Const DB_NAME     = "MedLegacyDB"
@@ -350,6 +350,49 @@ Sub HandleWatermarkVulnerable()
   watermarkResultMarkup = "<pre>" & watermarkMessage & "</pre>"
 End Sub
 
+Sub HandleClaimImportVulnerable()
+  Dim xmlDoc, xmlPayload, claimIdNode, diagNode
+  Call RequireAuthenticatedPatient()
+  claimParseAttempted = True
+  claimId = ""
+  diagnosisCode = ""
+  claimErrorMessage = ""
+  xmlPayload = Request.Form("claim_xml") & ""
+  claimXmlValue = xmlPayload
+
+  Set xmlDoc = Server.CreateObject("MSXML2.DOMDocument")
+  ' [VULN: SEC-07] Legacy parser with external entities enabled
+  xmlDoc.async = False
+  xmlDoc.resolveExternals = True
+  xmlDoc.validateOnParse = True
+  xmlDoc.loadXML xmlPayload
+
+  If xmlDoc.parseError.errorCode = 0 Then
+    Set claimIdNode = xmlDoc.selectSingleNode("//ClaimId")
+    If Not claimIdNode Is Nothing Then
+      If claimIdNode.text <> "" Then
+        claimId = claimIdNode.text
+      End If
+    End If
+    Set diagNode = xmlDoc.selectSingleNode("//DiagnosisCode")
+    If Not diagNode Is Nothing Then
+      If diagNode.text <> "" Then
+        diagnosisCode = diagNode.text
+      End If
+    End If
+    Set claimIdNode = Nothing
+    Set diagNode = Nothing
+  Else
+    claimErrorMessage = xmlDoc.parseError.reason
+  End If
+  Set xmlDoc = Nothing
+
+  ' [VULN: SEC-02] Raw extracted values (also shows XXE entity expansion)
+  claimIdDisplay = claimId
+  diagnosisCodeDisplay = diagnosisCode
+  claimErrorDisplay = claimErrorMessage
+End Sub
+
 Dim conn
 Dim pageModeBanner
 Dim returnUrl
@@ -367,6 +410,7 @@ Dim adminPanelClass
 Dim profilePanelClass
 Dim reportsPanelClass
 Dim diagnosticsPanelClass
+Dim claimsPanelClass
 Dim profileEmail
 Dim profileFullName
 Dim profileMedicalNotes
@@ -377,6 +421,14 @@ Dim reportsTableHtml
 Dim reportRefValue
 Dim watermarkMessage
 Dim watermarkResultMarkup
+Dim claimParseAttempted
+Dim claimXmlValue
+Dim claimId
+Dim diagnosisCode
+Dim claimErrorMessage
+Dim claimIdDisplay
+Dim diagnosisCodeDisplay
+Dim claimErrorDisplay
 
 pageModeBanner = "Vulnerable Baseline"
 returnUrl = Request.QueryString("returnUrl") & ""
@@ -398,6 +450,14 @@ reportsTableHtml = ""
 reportRefValue = ""
 watermarkMessage = ""
 watermarkResultMarkup = ""
+claimParseAttempted = False
+claimXmlValue = ""
+claimId = ""
+diagnosisCode = ""
+claimErrorMessage = ""
+claimIdDisplay = ""
+diagnosisCodeDisplay = ""
+claimErrorDisplay = ""
 
 If Request.QueryString("action") = "logout" Then
   Session("PatientId") = ""
@@ -432,6 +492,10 @@ If isLoggedIn Then
     Else
       If Request.Form("form_action") = "watermark_report" Then
         Call HandleWatermarkVulnerable()
+      Else
+        If Request.Form("form_action") = "import_claim_xml" Then
+          Call HandleClaimImportVulnerable()
+        End If
       End If
     End If
   End If
@@ -470,6 +534,11 @@ End If
 diagnosticsPanelClass = "card hidden"
 If isLoggedIn Then
   diagnosticsPanelClass = "card"
+End If
+
+claimsPanelClass = "card hidden"
+If isLoggedIn Then
+  claimsPanelClass = "card"
 End If
 
 adminPanelClass = "card card--admin hidden"
@@ -515,6 +584,10 @@ End If
     .report-table a { color: #0d6e6e; font-weight: 600; }
     #diagnostics-panel .watermark-result { margin-top: .75rem; padding: .75rem; background: #f8f9fa; border-radius: 4px; font-family: Consolas, monospace; font-size: .9rem; }
     #diagnostics-panel input#reportRef { width: 100%; max-width: 320px; box-sizing: border-box; }
+    textarea.claim-xml-input { width: 100%; font-family: Consolas, monospace; font-size: .85rem; box-sizing: border-box; }
+    .claim-dl dt { font-weight: 600; margin-top: .5rem; }
+    .claim-dl dd { margin-left: 0; }
+    .claim-error { color: #842029; }
     .site-footer { text-align: center; padding: 1.5rem; font-size: .8rem; color: #5c6b7a; }
   </style>
 </head>
@@ -616,6 +689,32 @@ End If
       </form>
       <% If watermarkMessage <> "" Then %>
       <div class="watermark-result"><%= watermarkResultMarkup %></div>
+      <% End If %>
+    </section>
+    <section id="claims-panel" class="<%= claimsPanelClass %>">
+      <h3>Insurance claim XML importer</h3>
+      <p class="text-muted">Paste a claim XML fragment to extract Claim ID and diagnosis code.</p>
+      <form method="post" action="<%= PORTAL_SELF %>" id="claim-xml-form">
+        <input type="hidden" name="form_action" value="import_claim_xml" />
+        <div class="form-row">
+          <label for="claim_xml">Claim XML</label>
+          <textarea id="claim_xml" name="claim_xml" rows="10" class="claim-xml-input" placeholder="&lt;Claim&gt;...&lt;/Claim&gt;"><%= claimXmlValue %></textarea>
+        </div>
+        <button type="submit" class="btn-primary">Parse claim</button>
+      </form>
+      <% If claimParseAttempted Then %>
+      <div class="claim-parse-result">
+        <h4>Parsed fields</h4>
+        <dl class="claim-dl">
+          <dt>Claim ID</dt>
+          <dd><%= claimIdDisplay %></dd>
+          <dt>Diagnosis code</dt>
+          <dd><%= diagnosisCodeDisplay %></dd>
+        </dl>
+        <% If claimErrorMessage <> "" Then %>
+        <p class="claim-error"><%= claimErrorDisplay %></p>
+        <% End If %>
+      </div>
       <% End If %>
     </section>
     <section id="admin-panel" class="<%= adminPanelClass %>">
